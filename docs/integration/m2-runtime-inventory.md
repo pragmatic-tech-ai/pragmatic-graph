@@ -171,5 +171,5 @@ Final-review fixes: `DataSourceConnector(plan, adapter, identity)` and `Open(pla
   TODL `codegen/model-package.ts` (`ModelPackageGenerator`) still emits `new FederatedModelDataConnector(plan, shard)` for connector-backed typed packages,
   and todl-connectors-host's e2e tests use it. Retiring it needs a codegen decision first.
 - Remains: `GraphQuery`/`IGraphQuery` (`./graph-api`), `ModelDataSource`, typed read clients on `IModelDataConnector`, the `IDataSourceAdapter` family,
-  `DataSourceAdapterCatalog`, host adapters, `CypherWire` (cell codec + wire DTOs). Cypher runs only on the engine (`Cypher` from `@pragmatic-tech-ai/graph`).
+  `DataSourceAdapterCatalog`, host adapters, `CypherWire` (cell codec + wire DTOs). Cypher runs only on the engine (`Cypher` from `@pragmatic-tech-ai/pragmatic-graph`).
 - Server follow-up found here: `environments/seed/compile.ts` (outside `src`) still ran TODL `Cypher` over `GraphQuery`; it now counts via `GraphQuery.AllInstances()`.

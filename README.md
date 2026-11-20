@@ -1,4 +1,4 @@
-# @pragmatic-tech-ai/graph
+# @pragmatic-tech-ai/pragmatic-graph
 
 Graph database storage engine for TypeScript: an ordered KV layer (LMDB) with a graph layout on top.
 

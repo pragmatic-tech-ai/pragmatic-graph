@@ -1,6 +1,6 @@
 # pragmatic-graph
 
-Graph database storage engine (KV layer + graph layout). npm: `@pragmatic-tech-ai/graph`, Apache-2.0.
+Graph database storage engine (KV layer + graph layout). npm: `@pragmatic-tech-ai/pragmatic-graph`, Apache-2.0.
 
 ## Layering
 The engine is the lowest layer. It must not import anything from TODL, Mural or any higher layer, and exposes no types from them. Upward communication is by raising signals only. Only runtime dependency: `lmdb`.

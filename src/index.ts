@@ -1,4 +1,4 @@
-// Public embedding API of @pragmatic-tech-ai/graph. Storage internals (KV stores, column and edge
+// Public embedding API of @pragmatic-tech-ai/pragmatic-graph. Storage internals (KV stores, column and edge
 // stores, identity indexes, the committer) are deliberately not exported.
 
 // The engine facade: the single entry point hosts use (spec §4.2, §9).
