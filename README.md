@@ -1,5 +1,8 @@
 # @pragmatic-tech-ai/pragmatic-graph
 
+Formerly published as `@pragmatic-tech-ai/graph` (0.1.2 to 0.6.0); that name is retired. GitHub Packages does not
+support `npm deprecate`, so the old versions carry no deprecation flag.
+
 Graph database storage engine for TypeScript: an ordered KV layer (LMDB) with a graph layout on top.
 
     npm install
