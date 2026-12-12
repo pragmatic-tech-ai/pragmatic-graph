@@ -12,7 +12,7 @@ import {
 import {
     Expression, VariableRef, PropertyAccess, Literal, Parameter,
     Comparison, BooleanExpression, IsNullExpression, InExpression, FunctionCall,
-    ArithmeticExpression, UnaryMinus, ListLiteral, MapLiteral, IndexAccess,
+    ArithmeticExpression, UnaryMinus, ListLiteral, MapLiteral, IndexAccess, PatternPredicate,
 } from './Expression.js';
 
 export class CypherParser
@@ -66,6 +66,9 @@ export class CypherParser
 
     private readonly tokens: Token[];
     private index = 0;
+    // True only while parsing a WHERE expression, where a path pattern is a boolean predicate (EXISTS) rather than
+    // the syntax error a parenthesised node pattern would otherwise be in a scalar position.
+    private patternContext = false;
 
     constructor(source: string)
     {
@@ -363,7 +366,16 @@ export class CypherParser
     private parseWhere(): WhereClause
     {
         this.expectKeyword(CypherParser.KwWhere);
-        return new WhereClause(this.parseExpression());
+        const previous = this.patternContext;
+        this.patternContext = true;
+        try
+        {
+            return new WhereClause(this.parseExpression());
+        }
+        finally
+        {
+            this.patternContext = previous;
+        }
     }
 
     private parseProjection(): ProjectionClause
@@ -447,6 +459,8 @@ export class CypherParser
 
     private parsePredicate(): Expression
     {
+        const pattern = this.tryPatternPredicate();
+        if (pattern !== undefined) return pattern;
         const left = this.parseAdditive();
         const cmp = this.tryComparisonOp();
         if (cmp !== undefined) return new Comparison(left, cmp, this.parseAdditive());
@@ -458,6 +472,26 @@ export class CypherParser
         }
         if (this.acceptKeyword(CypherParser.KwIn)) return this.peek().Kind === TokenKind.Dollar ? new InExpression(left, [], this.parsePrimary()) : new InExpression(left, this.parseLiteralList());
         return left;
+    }
+
+    // Inside a WHERE, a '(' may open a path pattern used as a boolean predicate. Speculatively parse a path: one with
+    // at least one relationship is a pattern predicate; anything else (a bare '(n)', or a grouped scalar such as
+    // '(a.x + 1)') is not, so the tokens are restored and the caller parses it as an ordinary expression.
+    private tryPatternPredicate(): PatternPredicate | undefined
+    {
+        if (!this.patternContext || this.peek().Kind !== TokenKind.LParen) return undefined;
+        const save = this.index;
+        try
+        {
+            const path = this.parsePath();
+            if (path.Rels.length >= 1) return new PatternPredicate(path);
+        }
+        catch
+        {
+            // Not a path pattern; fall through, restore the tokens, and let the caller parse an ordinary expression.
+        }
+        this.index = save;
+        return undefined;
     }
 
     private parseLiteralList(): Expression[]

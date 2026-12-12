@@ -5,6 +5,7 @@ import { CypherSemanticError } from './CypherError.js';
 import { ScalarSemantics } from './ScalarSemantics.js';
 import { ListValue, MapValue } from './StructuredValues.js';
 import { FunctionRegistry } from './FunctionRegistry.js';
+import type { PatternPath } from './PatternPath.js';
 
 export abstract class Expression
 {
@@ -324,6 +325,56 @@ export class BooleanExpression extends Expression
     public override ContainsAggregate(): boolean
     {
         return this.operands.some((o) => o.ContainsAggregate());
+    }
+}
+
+/**
+ * A pattern predicate in a WHERE clause: a path with at least one relationship, used as a boolean (openCypher's
+ * EXISTS-style existential). It is never evaluated like a scalar expression — it needs the graph, which an
+ * EvalContext does not carry — so the planner lifts each one into an ExistsApply that binds a boolean column, and
+ * replaces the predicate with a reference to that column. Reaching Evaluate means the planner failed to lift it.
+ */
+export class PatternPredicate extends Expression
+{
+    private static readonly Label = 'exists';
+    private static readonly NotPlanned = 'a pattern predicate must be lifted by the planner, not evaluated';
+    private static readonly KeyPrefix = 'pattern:';
+
+    constructor(public readonly Path: PatternPath)
+    {
+        super();
+    }
+
+    public Evaluate(): CypherValue
+    {
+        throw new CypherSemanticError(PatternPredicate.NotPlanned);
+    }
+
+    public DefaultName(): string
+    {
+        return PatternPredicate.Label;
+    }
+
+    public StructuralKey(): string
+    {
+        const nodes = this.Path.Nodes.map((n) => `(${n.Variable ?? ''}:${n.Label ?? ''}{${PatternPredicate.PropKey(n.Properties)}})`).join('');
+        const rels = this.Path.Rels.map((r) => `[${r.Variable ?? ''}:${r.RelType ?? ''}:${r.Direction}:${r.MinHops ?? ''}..${r.MaxHops ?? ''}{${PatternPredicate.PropKey(r.Properties)}}]`).join('');
+        return `${PatternPredicate.KeyPrefix}${nodes}${rels}`;
+    }
+
+    public Rewrite(replacer: (e: Expression) => Expression | undefined): Expression
+    {
+        // A pattern predicate holds a PatternPath, not child expressions, so there is nothing to recurse into.
+        return replacer(this) ?? this;
+    }
+
+    // A pattern predicate's variables are existentially scoped: one already in scope correlates, one that is not is
+    // fresh to the predicate. Neither is a required outer binding, so it contributes nothing to scope validation and
+    // inherits the no-op CollectVariables.
+
+    private static PropKey(props: ReadonlyMap<string, CypherScalar>): string
+    {
+        return [...props.keys()].sort().map((k) => `${k}=${String(props.get(k))}`).join(',');
     }
 }
 

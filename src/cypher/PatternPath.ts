@@ -38,6 +38,15 @@ export class RelPattern
     {
         return this.MinHops !== undefined || this.MaxHops !== undefined;
     }
+
+    /** The same relationship traversed the other way: Outgoing and Incoming swap; Undirected is unchanged. */
+    public Flipped(): RelPattern
+    {
+        const direction = this.Direction === RelDirection.Outgoing ? RelDirection.Incoming
+            : this.Direction === RelDirection.Incoming ? RelDirection.Outgoing
+            : RelDirection.Undirected;
+        return new RelPattern(this.Variable, this.RelType, direction, this.Properties, this.MinHops, this.MaxHops);
+    }
 }
 
 export class PatternPath
@@ -49,5 +58,13 @@ export class PatternPath
         public readonly PathVariable: string | undefined = undefined,
     )
     {
+    }
+
+    /** The path walked end to start: nodes reversed and each relationship flipped. The path variable is dropped. */
+    public Reversed(): PatternPath
+    {
+        const nodes = [...this.Nodes].reverse();
+        const rels = [...this.Rels].reverse().map((r) => r.Flipped());
+        return new PatternPath(nodes, rels);
     }
 }

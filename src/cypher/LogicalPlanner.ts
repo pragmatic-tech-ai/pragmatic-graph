@@ -10,7 +10,7 @@ import { ScalarValue, type CypherValue } from './CypherValue.js';
 import type { ICancellation } from './ExecutionLimits.js';
 import { GraphError, GraphErrorCode } from '../errors/GraphError.js';
 import type { Predicate } from '../predicate/Predicate.js';
-import { Comparison, FunctionCall, Literal, PropertyAccess, VariableRef, type Expression } from './Expression.js';
+import { Comparison, FunctionCall, Literal, PatternPredicate, PropertyAccess, VariableRef, type Expression } from './Expression.js';
 import { FetchHint } from './FetchHint.js';
 import { OperatorPrinter } from './OperatorPrinter.js';
 import { OptionalMatchPlan } from './OptionalMatchPlan.js';
@@ -23,6 +23,7 @@ import { AllNodesScan } from './operators/AllNodesScan.js';
 import { BindingRow } from './operators/BindingRow.js';
 import { CartesianProduct } from './operators/CartesianProduct.js';
 import { Distinct } from './operators/Distinct.js';
+import { ExistsApply } from './operators/ExistsApply.js';
 import { Expand } from './operators/Expand.js';
 import { ExpandInto } from './operators/ExpandInto.js';
 import { Filter } from './operators/Filter.js';
@@ -103,9 +104,13 @@ export class LogicalPlanner
     private static readonly VarLengthIntoBoundUnsupported = 'variable-length expansion into an already-bound node is not yet supported';
     private static readonly StrictScopeReuse = 'variable reused after being dropped by an earlier WITH';
     private static readonly DuplicateColumn = 'multiple result columns with the same name are not supported';
+    private static readonly ExistsPrefix = '__exists';
+    private static readonly PatternPredicateInWithWhere = 'a pattern predicate is only supported in a MATCH ... WHERE clause';
 
     private readonly maxVarLength: number;
     private readonly strictWithScope: boolean;
+    // Monotonic across the query so each lifted pattern predicate gets a distinct boolean column.
+    private existsCounter = 0;
     /** Per write clause, the mode WriteDependencyAnalysis chose (ruling R140 E10); empty until PlanForWrite runs. */
     private writeModes: ReadonlyMap<WritingClause, WriteMode> = new Map();
 
@@ -376,9 +381,62 @@ export class LogicalPlanner
         if (match.Where !== undefined)
         {
             const predicate = consumed.size === 0 ? match.Where.Predicate : SeekEquality.Join(conjuncts.filter(c => !consumed.has(c)));
-            if (predicate !== undefined) op = new Filter(op, predicate, this.parameters);
+            if (predicate !== undefined)
+            {
+                const lifted = this.liftPatternPredicates(op, predicate, bound);
+                op = new Filter(lifted.Op, lifted.Predicate, this.parameters);
+            }
         }
         return op;
+    }
+
+    // Lifts every pattern predicate out of `predicate`: each becomes an ExistsApply that binds a fresh boolean column
+    // over `op` (correlated to the variables bound so far), and the predicate is rewritten to read that column, so a
+    // Filter above evaluates it like any ordinary variable. AND / OR / NOT around a predicate are left untouched.
+    private liftPatternPredicates(op: IOperator, predicate: Expression, bound: ReadonlySet<string>): { Op: IOperator; Predicate: Expression }
+    {
+        const lifted: { Column: string; Path: PatternPath }[] = [];
+        const rewritten = predicate.Rewrite((e) =>
+        {
+            if (!(e instanceof PatternPredicate)) return undefined;
+            const column = `${LogicalPlanner.ExistsPrefix}${this.existsCounter++}`;
+            lifted.push({ Column: column, Path: e.Path });
+            return new VariableRef(column);
+        });
+        if (lifted.length === 0) return { Op: op, Predicate: predicate };
+        let result = op;
+        for (const item of lifted)
+        {
+            const path = LogicalPlanner.OrientForExistence(item.Path, bound);
+            const inner = new MatchClause([path], undefined, false);
+            // Resolve the inner labels / relationship types now, so an unknown one fails at planning.
+            this.validateLabels(inner);
+            result = new ExistsApply(result, new OptionalMatchPlan(this, inner, new Set<string>(bound)), item.Column);
+        }
+        return { Op: result, Predicate: rewritten };
+    }
+
+    // A pattern's inner plan anchors on its first node. When that node is unbound but the last node is a correlated
+    // (already-bound) variable, walking from the bound end turns an all-nodes scan into a direct expansion from the
+    // bound node — the common `NOT ()-->(n)` root query.
+    private static OrientForExistence(path: PatternPath, bound: ReadonlySet<string>): PatternPath
+    {
+        const first = path.Nodes[0]!.Variable;
+        const last = path.Nodes[path.Nodes.length - 1]!.Variable;
+        const firstBound = first !== undefined && bound.has(first);
+        const lastBound = last !== undefined && bound.has(last);
+        return !firstBound && lastBound ? path.Reversed() : path;
+    }
+
+    private static ContainsPatternPredicate(expr: Expression): boolean
+    {
+        let found = false;
+        expr.Rewrite((e) =>
+        {
+            if (e instanceof PatternPredicate) found = true;
+            return undefined;
+        });
+        return found;
     }
 
     private compileOptionalMatch(input: IOperator | undefined, match: MatchClause, bound: Set<string>): IOperator
@@ -512,7 +570,11 @@ export class LogicalPlanner
         if (projection.Distinct) op = new Distinct(op, projection.Items.map((i) => i.ColumnName()), this.cancel);
         // HAVING-style: WITH ... WHERE filters the projected/aggregated rows, then ORDER BY/SKIP/LIMIT paginate the
         // filtered set.
-        if (projection.Where !== undefined) op = new Filter(op, this.resolveWithWhere(projection), this.parameters);
+        if (projection.Where !== undefined)
+        {
+            if (LogicalPlanner.ContainsPatternPredicate(projection.Where.Predicate)) throw new CypherSemanticError(LogicalPlanner.PatternPredicateInWithWhere);
+            op = new Filter(op, this.resolveWithWhere(projection), this.parameters);
+        }
         if (projection.OrderBy !== undefined)
         {
             let items = this.resolveOrderBy(projection);
