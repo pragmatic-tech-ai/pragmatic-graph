@@ -1,6 +1,6 @@
 {
   "name": "@pragmatic-tech-ai/pragmatic-graph",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Graph database storage engine: KV layer and graph layout",
   "license": "Apache-2.0",
   "repository": {
